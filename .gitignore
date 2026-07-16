@@ -1,0 +1,9 @@
+# Dependency directories
+node_modules/
+
+# Private environment variables (Credentials)
+.env
+
+# Log files
+*.log
+npm-debug.log*
