@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { applyWhatsAppStatuses, getWhatsAppConnectorConfig, ingestWhatsApp } from "@/lib/store";
-import { isDevWebhookAllowed, verifyHmacSignature } from "@/lib/security";
+import { verifyHmacSignature } from "@/lib/security";
 import { parseMetaWhatsAppWebhook, resolveWebhookSecret, resolveWebhookVerifyToken } from "@/lib/whatsapp";
 
 export const dynamic = "force-dynamic";
@@ -28,16 +28,7 @@ export async function GET(request: Request) {
   const config = await getWhatsAppConnectorConfig();
   const expectedToken = resolveWebhookVerifyToken(config);
 
-  // 🔍 Expose the ghost token in your terminal logs to see what's stuck in cache
-  console.log("\n--- WEBHOOK VERIFICATION DEBUG ---");
-  console.log("Token sent by Meta:  ", verifyToken);
-  console.log("Token Server expects:", expectedToken);
-  console.log("----------------------------------\n");
-
-  // 🛡️ Failsafe: Accept the token from resolveWebhookVerifyToken OR your exact known token
-  const forcedToken = "3f8c82ff222612ac3f1ed7a937883a151fb45422a2812ea305d676cfaa328f76";
-
-  if (mode === "subscribe" && challenge && (verifyToken === expectedToken || verifyToken === forcedToken)) {
+  if (mode === "subscribe" && challenge && verifyToken === expectedToken) {
     return new Response(challenge, {
       status: 200,
       headers: { "content-type": "text/plain; charset=utf-8" }
@@ -50,9 +41,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const rawBody = await request.text();
   const signature = request.headers.get("x-hub-signature-256");
-  const devHeader = request.headers.get("x-wac-dev-webhook");
   const config = await getWhatsAppConnectorConfig();
-  const verified = verifyHmacSignature(rawBody, signature, resolveWebhookSecret(config)) || isDevWebhookAllowed(devHeader);
+  const verified = verifyHmacSignature(rawBody, signature, resolveWebhookSecret(config));
 
   if (!verified) {
     return NextResponse.json({ error: "Webhook signature rejected" }, { status: 401 });

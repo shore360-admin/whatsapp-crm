@@ -7,3 +7,7 @@ node_modules/
 # Log files
 *.log
 npm-debug.log*
+
+# Generated browser-test artifacts
+playwright-report/
+test-results/

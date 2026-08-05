@@ -1,0 +1,60 @@
+name: Release quality
+
+on:
+  pull_request:
+  push:
+    branches: [main, agent/release-v1.1.0]
+
+jobs:
+  migrations-and-api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: whatsapp_crm_test
+          POSTGRES_USER: whatsapp_crm
+          POSTGRES_PASSWORD: test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whatsapp_crm -d whatsapp_crm_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      JWT_SECRET: ci-only-jwt-secret
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_NAME: whatsapp_crm_test
+      DB_USER: whatsapp_crm
+      DB_PASSWORD: test-password
+      PHONE_NUMBER_ID: "123456789"
+      WHATSAPP_TOKEN: ci-only-meta-token
+      VERIFY_TOKEN: ci-only-verify-token
+      META_APP_SECRET: ci-only-app-secret
+      META_GRAPH_API_VERSION: v25.0
+      TRUST_PROXY_HOPS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run migrate
+      - run: npm run migrate
+        name: Verify migrations are idempotent
+      - run: npm test
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
