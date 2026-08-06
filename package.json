@@ -8,8 +8,8 @@
     "migrate": "node scripts/migrate.js",
     "create-admin": "node scripts/create-admin.js",
     "meta:smoke": "node scripts/meta-smoke.js",
-    "test": "node --test --test-reporter=spec test/*.test.js test/api/*.test.js",
-    "test:api": "node --test --test-reporter=spec test/api/*.test.js test/*.test.js",
+    "test": "node --test --test-reporter=spec test/*.test.js test/api/*.test.js test/integration/*.test.js",
+    "test:api": "node --test --test-reporter=spec test/api/*.test.js test/*.test.js test/integration/*.test.js",
     "test:browser": "playwright test"
   },
   "keywords": [],

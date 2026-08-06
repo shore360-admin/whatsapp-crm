@@ -35,6 +35,7 @@ jobs:
       META_APP_SECRET: ci-only-app-secret
       META_GRAPH_API_VERSION: v25.0
       TRUST_PROXY_HOPS: "1"
+      RUN_DB_TESTS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

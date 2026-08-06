@@ -51,6 +51,43 @@ test('send captures its original recipient, presents unknown state, and preserve
   await expect(page.locator('#active-customer-phone')).toHaveText('+15550000002');
 });
 
+test('persisted unknown sends require explicit duplicate-risk confirmation after reload', async ({ page }) => {
+  await authenticatedPage(page);
+  const uncertainMessage = {
+    id: 31,
+    direction: 'outbound',
+    content: 'possibly delivered already',
+    send_status: 'unknown',
+    message_type: 'text',
+    created_at: '2026-08-05T01:00:00Z',
+  };
+  await page.route('**/api/messages/history/1', route => route.fulfill({ json: [uncertainMessage] }));
+  await page.route('**/api/messages/history/2', route => route.fulfill({ json: [] }));
+  let sendCalls = 0;
+  let newKey;
+  await page.route('**/api/messages/send', route => {
+    sendCalls += 1;
+    newKey = route.request().headers()['idempotency-key'];
+    route.fulfill({ status: 200, json: { data: { send_status: 'sent' } } });
+  });
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /<img src=x/ }).click();
+  await expect(page.locator('#chat-messages')).toContainText('possibly delivered already');
+  await page.reload();
+  await page.getByRole('button', { name: /<img src=x/ }).click();
+  await page.locator('#message-input').fill('possibly delivered already');
+  let promptText = '';
+  page.once('dialog', async dialog => {
+    promptText = dialog.message();
+    await dialog.accept();
+  });
+  await page.locator('#send-btn').click();
+  await expect.poll(() => sendCalls).toBe(1);
+  expect(promptText).toContain('accept duplicate risk');
+  expect(newKey).toMatch(/^[0-9a-f-]{36}$/);
+});
+
 test('poll reconciliation preserves scroll position and media uses the authenticated proxy', async ({ page }) => {
   await authenticatedPage(page);
   const initial = Array.from({ length: 60 }, (_, index) => ({

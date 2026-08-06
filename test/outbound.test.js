@@ -26,6 +26,22 @@ class OutboundPool {
           };
           return { rowCount: 1, rows: [{ ...this.row }] };
         }
+        if (sql.includes('pg_advisory_xact_lock')) return { rowCount: 1, rows: [{}] };
+        if (sql.includes("meta_message_id = $2") && sql.includes("send_status = 'sent'")) {
+          if (this.failAcceptanceUpdates) throw new Error('database connection dropped');
+          this.row.meta_message_id = values[1];
+          this.row.send_status = 'sent';
+          return { rowCount: 1, rows: [{ ...this.row }] };
+        }
+        if (sql.includes("client_request_id = $1 AND direction = 'outbound'")) {
+          return { rowCount: this.row ? 1 : 0, rows: this.row ? [{ ...this.row }] : [] };
+        }
+        if (sql.includes("send_status = 'unknown'")) {
+          this.row.send_status = 'unknown';
+          this.row.meta_message_id = values[2] || this.row.meta_message_id;
+          return { rowCount: 1, rows: [{ ...this.row }] };
+        }
+        if (sql.includes('FROM message_status_events')) return { rowCount: 0, rows: [] };
         throw new Error(`Unexpected transaction query: ${sql}`);
       },
       release: () => { this.networkTransactionOpen ||= transactionOpen; },
@@ -36,19 +52,17 @@ class OutboundPool {
     if (sql.includes("send_status = 'sending'") && sql.includes("send_status = 'pending'")) {
       if (this.row.send_status !== 'pending') return { rowCount: 0, rows: [] };
       this.row.send_status = 'sending';
-      return { rowCount: 1, rows: [{ ...this.row }] };
+      return { rowCount: 1, rows: [{ ...this.row, recipient_phone: '15551234567' }] };
     }
-    if (sql.includes("client_request_id = $1 AND direction = 'outbound'")) {
-      return { rowCount: this.row ? 1 : 0, rows: this.row ? [{ ...this.row }] : [] };
-    }
-    if (sql.includes("meta_message_id = $2") && sql.includes("send_status = 'sent'")) {
-      if (this.failAcceptanceUpdates) throw new Error('database connection dropped');
-      this.row.meta_message_id = values[1];
-      this.row.send_status = 'sent';
-      return { rowCount: 1, rows: [{ ...this.row }] };
+    if (sql.includes("m.client_request_id = $1") && sql.includes("m.direction = 'outbound'")) {
+      return {
+        rowCount: this.row ? 1 : 0,
+        rows: this.row ? [{ ...this.row, recipient_phone: '15551234567' }] : [],
+      };
     }
     if (sql.includes("send_status = 'unknown'")) {
       this.row.send_status = 'unknown';
+      this.row.meta_message_id = values[2] || this.row.meta_message_id;
       return { rowCount: 1, rows: [{ ...this.row }] };
     }
     if (sql.includes("send_status = 'failed'")) {
@@ -92,6 +106,33 @@ test('a network uncertainty is persisted as unknown and never retried automatica
   assert.equal(calls, 1);
 });
 
+test('a retry reclaims a pending row left before the Meta request', async () => {
+  const pool = new OutboundPool();
+  pool.row = {
+    id: 8, customer_id: 7, direction: 'outbound', content: input.content,
+    client_request_id: input.key, send_status: 'pending', created_at: new Date(), updated_at: new Date(),
+  };
+  let calls = 0;
+  const metaClient = { sendText: async () => { calls += 1; return { accepted: true, id: 'wamid.reclaimed' }; } };
+  const result = await sendIdempotently({ pool, metaClient, ...input });
+  assert.equal(result.status, 200);
+  assert.equal(result.row.meta_message_id, 'wamid.reclaimed');
+  assert.equal(calls, 1);
+});
+
+test('an idempotency key cannot be reused with a different payload', async () => {
+  const pool = new OutboundPool();
+  pool.row = {
+    id: 8, customer_id: 7, direction: 'outbound', content: 'original',
+    client_request_id: input.key, send_status: 'sent', created_at: new Date(), updated_at: new Date(),
+  };
+  const metaClient = { sendText: async () => assert.fail('Meta must not be called') };
+  await assert.rejects(
+    sendIdempotently({ pool, metaClient, ...input }),
+    error => error.code === 'IDEMPOTENCY_KEY_REUSED' && error.status === 409,
+  );
+});
+
 test('accepted send with uncertain final persistence returns 202 and becomes unknown', async () => {
   const pool = new OutboundPool();
   pool.failAcceptanceUpdates = true;
@@ -105,6 +146,7 @@ test('accepted send with uncertain final persistence returns 202 and becomes unk
   assert.equal(result.status, 202);
   assert.equal(result.uncertain, true);
   assert.equal(result.row.send_status, 'unknown');
+  assert.equal(result.row.meta_message_id, 'wamid.accepted');
 });
 
 test('definite Meta rejection is persisted and returned as 502', async () => {

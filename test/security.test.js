@@ -54,6 +54,18 @@ test('login limiter tracks IP and normalized-email hash windows without storing 
   assert.equal(limiter.blocked('fresh-ip', 'user@example.com'), false);
 });
 
+test('login limiter bounds attacker-controlled keys and sweeps expired entries', () => {
+  let now = 2_000_000;
+  const limiter = new FailedLoginLimiter(() => now, { maxEntries: 3, sweepIntervalMs: 100 });
+  for (let i = 0; i < 8; i += 1) limiter.fail(`ip-${i}`, `user-${i}@example.com`);
+  assert.equal(limiter.ipFailures.size, 3);
+  assert.equal(limiter.emailFailures.size, 3);
+  now += 60 * 60_000 + 1;
+  limiter.sweep(true);
+  assert.equal(limiter.ipFailures.size, 0);
+  assert.equal(limiter.emailFailures.size, 0);
+});
+
 test('unknown users and incorrect passwords receive the same login response', async () => {
   const passwordHash = await bcrypt.hash('CorrectPassword1', 4);
   const pool = {
@@ -73,6 +85,51 @@ test('unknown users and incorrect passwords receive the same login response', as
   assert.equal(incorrect.status, 401);
   assert.deepEqual(unknown.body, { error: 'Invalid email or password' });
   assert.deepEqual(incorrect.body, unknown.body);
+});
+
+test('user registration validates password strength and rolls back when its audit write fails', async () => {
+  let touched = false;
+  const weakPool = {
+    connect: async () => { touched = true; throw new Error('unexpected'); },
+    query: async () => { touched = true; throw new Error('unexpected'); },
+  };
+  const adminToken = jwt.sign({ id: 1, role: 'admin' }, config.jwtSecret);
+  const weakApp = createApp({ pool: weakPool, config, logger: quietLogger });
+  const weak = await request(weakApp)
+    .post('/api/auth/register')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Agent', email: 'agent@example.com', password: 'onlylowercase12', roleName: 'agent' });
+  assert.equal(weak.status, 400);
+  assert.equal(touched, false);
+
+  let inserted = false;
+  let rolledBack = false;
+  const pool = {
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql === 'BEGIN' || sql === 'COMMIT') return { rows: [] };
+          if (sql === 'ROLLBACK') { inserted = false; rolledBack = true; return { rows: [] }; }
+          if (sql.includes('SELECT id FROM roles')) return { rowCount: 1, rows: [{ id: 2 }] };
+          if (sql.includes('INSERT INTO users')) {
+            inserted = true;
+            return { rowCount: 1, rows: [{ id: 9, name: 'Agent', email: 'agent@example.com' }] };
+          }
+          if (sql.includes('INSERT INTO audit_logs')) throw new Error('audit unavailable');
+          throw new Error(`Unexpected query: ${sql}`);
+        },
+        release() {},
+      };
+    },
+  };
+  const app = createApp({ pool, config, logger: quietLogger });
+  const response = await request(app)
+    .post('/api/auth/register')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Agent', email: 'agent@example.com', password: 'StrongPassword12', roleName: 'agent' });
+  assert.equal(response.status, 500);
+  assert.equal(rolledBack, true);
+  assert.equal(inserted, false);
 });
 
 test('media route requires authentication before database or Meta access', async () => {

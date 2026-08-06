@@ -13,7 +13,7 @@
         sessionController: new AbortController(),
         bubbles: new Map(),
         bubbleSnapshots: new Map(),
-        unknownSend: null
+        unknownSendsByPhone: new Map()
     };
 
     const el = Object.fromEntries([
@@ -54,7 +54,7 @@
         state.customers = [];
         state.bubbles.clear();
         state.bubbleSnapshots.clear();
-        state.unknownSend = null;
+        state.unknownSendsByPhone.clear();
         el['customer-list'].replaceChildren();
         el['chat-messages'].replaceChildren();
         el['active-chat'].classList.add('hidden');
@@ -192,6 +192,15 @@
             el['chat-messages'].replaceChildren();
             state.bubbles.clear();
             state.bubbleSnapshots.clear();
+        }
+
+        if (state.activeCustomerPhone) {
+            state.unknownSendsByPhone.set(
+                state.activeCustomerPhone,
+                new Set(messages
+                    .filter(message => message.direction === 'outbound' && message.send_status === 'unknown')
+                    .map(message => message.content || ''))
+            );
         }
 
         for (const message of messages) {
@@ -335,7 +344,7 @@
         const phone = state.activeCustomerPhone;
         const text = el['message-input'].value.trim();
         if (!text || !phone || !customerId) return;
-        if (state.unknownSend?.phone === phone && state.unknownSend?.text === text
+        if (state.unknownSendsByPhone.get(phone)?.has(text)
             && !window.confirm('The previous delivery outcome is unknown. Send again with a new key and accept duplicate risk?')) return;
 
         el['send-btn'].disabled = true;
@@ -352,7 +361,11 @@
             if (!response.ok) throw new Error(data.error || 'Could not send message.');
             if (el['message-input'].value.trim() === text) el['message-input'].value = '';
             const status = data.data?.send_status;
-            state.unknownSend = status === 'unknown' ? { phone, text } : null;
+            if (status === 'unknown') {
+                const unknownSends = state.unknownSendsByPhone.get(phone) || new Set();
+                unknownSends.add(text);
+                state.unknownSendsByPhone.set(phone, unknownSends);
+            }
             el['send-feedback'].textContent = response.status === 202
                 ? (status === 'unknown' ? 'Outcome unknown—do not retry automatically.' : 'Send is pending.')
                 : 'Sent';

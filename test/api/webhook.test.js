@@ -8,6 +8,7 @@ class WebhookPool {
   constructor() {
     this.messages = new Set();
     this.statuses = [];
+    this.statusEvents = new Set();
     this.queryCount = 0;
     this.failOnceId = null;
   }
@@ -22,6 +23,14 @@ class WebhookPool {
           return { rowCount: 1, rows: [{ id: 1, name: 'New Outbound Lead' }] };
         }
         if (sql.includes('UPDATE customers SET name')) return { rowCount: 1, rows: [] };
+        if (sql.includes('pg_advisory_xact_lock')) return { rowCount: 1, rows: [{}] };
+        if (sql.includes('INSERT INTO message_status_events')) {
+          const key = `${values[0]}:${values[1]}:${new Date(values[2]).toISOString()}`;
+          if (this.statusEvents.has(key)) return { rowCount: 0, rows: [] };
+          this.statusEvents.add(key);
+          return { rowCount: 1, rows: [{ id: this.statusEvents.size }] };
+        }
+        if (sql.includes('UPDATE message_status_events')) return { rowCount: 1, rows: [] };
         if (sql.includes('INSERT INTO messages')) {
           const id = values[2];
           if (this.failOnceId === id) {

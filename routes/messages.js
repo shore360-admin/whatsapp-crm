@@ -40,6 +40,7 @@ function createMessageRouter({ pool, config, metaClient }) {
         data: publicOutbound(outcome.row),
       });
     } catch (error) {
+      if (error.status === 409) return res.status(409).json({ error: error.message });
       console.error(`[outbound] key=${key} category=state_error code=${error.code || 'unknown'}`);
       return res.status(500).json({ error: 'Internal server error' });
     }

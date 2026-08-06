@@ -3,6 +3,7 @@ const { loadConfig } = require('./config');
 const { createPool } = require('./db');
 const { createApp } = require('./app');
 const { recoverStaleSends } = require('./lib/outbound');
+const { reconcileAllStoredStatuses } = require('./lib/webhook');
 
 async function start() {
   const config = loadConfig();
@@ -10,6 +11,8 @@ async function start() {
   await pool.query('SELECT 1');
   const recovered = await recoverStaleSends(pool);
   if (recovered) console.warn(`[outbound] recovered_stale_sending count=${recovered}`);
+  const reconciled = await reconcileAllStoredStatuses(pool);
+  if (reconciled) console.log(`[webhook] reconciled_stored_statuses count=${reconciled}`);
   const app = createApp({ pool, config });
   const server = app.listen(config.port, () => {
     console.log(`CRM backend running on port ${config.port} (Graph ${config.metaGraphApiVersion})`);
